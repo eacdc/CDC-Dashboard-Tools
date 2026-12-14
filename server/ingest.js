@@ -438,11 +438,28 @@ function diffMeta(meta, lastAlterId) {
   return { changedDates: Array.from(changedDates).sort(), currentGuids, newMaxAlterId: maxAlter };
 }
 
+// WHICH COMPANY the mark belongs to travels with it. ALTERID is a per-COMPANY counter,
+// and CDC splits its Tally company every year: the mark left by "... 2025-26" means
+// nothing against "... 2026-27", whose counter starts again, so every change numbered
+// below the old mark would be invisible for ever. The extractor compares this name with
+// the company it is about to read and starts from 0 when they differ.
+//
+// A mark written before the name was stored has none, so it is read off the newest
+// balance snapshot instead -- those have always carried the company they came from, and
+// only the live company writes the newest one.
 async function getSyncState(branch) {
   branch = String(branch || '').toLowerCase();
   const db = await getDb();
   const s = await db.collection('sync_state').findOne({ branch });
-  return { branch, lastAlterId: s ? Number(s.lastAlterId) || 0 : 0, updatedAt: s ? s.updatedAt : null };
+  let company = s && s.company ? String(s.company) : '';
+  let companyFrom = company ? 'sync_state' : '';
+  if (s && !company) {
+    const snaps = await db.collection('balances').find({ branch }, { projection: { from: 1, company: 1 } }).toArray();
+    let best = null;
+    for (const b of snaps) if (b && b.company && (!best || String(b.from) > String(best.from))) best = b;
+    if (best) { company = String(best.company); companyFrom = 'balances'; }
+  }
+  return { branch, lastAlterId: s ? Number(s.lastAlterId) || 0 : 0, company, companyFrom, updatedAt: s ? s.updatedAt : null };
 }
 
 // payload = { branch, lastAlterId, changedDates:[...], vouchers:[...for those dates...],
@@ -544,10 +561,12 @@ async function syncIncremental(payload) {
   if (payload.lastAlterId != null) {
     await db.collection('sync_state').updateOne(
       { branch },
-      { $set: { branch, lastAlterId: Number(payload.lastAlterId), updatedAt: new Date() } },
+      { $set: Object.assign({ branch, lastAlterId: Number(payload.lastAlterId), updatedAt: new Date() },
+        payload.company ? { company: String(payload.company) } : {}) },
       { upsert: true }
     );
     result.lastAlterId = Number(payload.lastAlterId);
+    if (payload.company) result.company = String(payload.company);
   }
   return result;
 }

@@ -52,7 +52,10 @@ param(
     [int]$SweepDays = 7,
     [switch]$Sweep,
     [switch]$Incremental,                           # ALTERID sync (recommended): catches backdated + deletions
-    [string]$SyncFromDate = "20250401",             # incremental: earliest date to scan for changes
+    # Incremental: earliest date to scan for changes. Left empty it is 1 April of the
+    # financial year in the company's own name ("... 2026-27" -> 20260401), so it moves
+    # by itself when the company is split for a new year.
+    [string]$SyncFromDate = "",
     # Which Tally to pull from. Left alone, BOTH usual ports are probed and each
     # company is pulled from whichever one is actually serving it -- on a shared or
     # RDP box the two branches often sit behind different ports, and 9001 can belong
@@ -75,13 +78,27 @@ New-Item -ItemType Directory -Force -Path $outDir,$logDir | Out-Null
 $log = Join-Path $logDir ("run_" + (Get-Date).ToString('yyyyMMdd_HHmmss') + ".log")
 function Say($m){ $line = "[{0}] {1}" -f (Get-Date).ToString('HH:mm:ss'), $m; Write-Host $line; Add-Content -Path $log -Value $line }
 
-# Branch -> Tally company name (must match Tally EXACTLY, including punctuation/spacing).
+# Branch -> Tally company name. THE YEAR IS NOT WRITTEN HERE. CDC splits its company
+# every financial year, and a name typed into this file went on pointing at a closed
+# year until somebody remembered to edit it. The company is now chosen from what Tally
+# actually has open: of the open companies that belong to the branch, the one whose
+# name ends in the LATEST year ("... 2026-27"). See "which company is live" below.
+#   Pattern  which open companies belong to this branch (a regex, case-insensitive)
+#   Example  only for the "not open" message
+#   Pin      CDC_COMPANY_KOL / CDC_COMPANY_AHM: an exact name that overrides the choice
 # NOTE: PowerShell variable names are case-insensitive, so this array must NOT be
 # named $branches -- that would collide with the -Branches parameter above.
+$fyNow = (Get-Date).Year; if ((Get-Date).Month -lt 4) { $fyNow = $fyNow - 1 }
+$fyTag = "{0}-{1}" -f $fyNow, (($fyNow + 1) % 100).ToString('00')
 $branchDefs = @(
-    @{ Branch = 'kol'; Company = 'CDC PRINTERS 2025-26' }
-    @{ Branch = 'ahm'; Company = 'CDC PRINTERS PVT LTD. (Ahmedabad) - 2025-26' }
+    @{ Branch = 'kol'; Pattern = '^CDC\b(?!.*ahmedabad).*\d{4}-\d{2}\s*$'; Company = ("CDC PRINTERS {0}" -f $fyTag); Pin = $env:CDC_COMPANY_KOL }
+    @{ Branch = 'ahm'; Pattern = 'ahmedabad.*\d{4}-\d{2}\s*$';     Company = ("CDC PRINTERS PVT LTD. (Ahmedabad) - {0}" -f $fyTag); Pin = $env:CDC_COMPANY_AHM }
 )
+# The year a company name ends in, as its starting year (2026 for "... 2026-27"); -1 if none.
+function Get-NameFy([string]$nm) {
+    if ($nm -match '(\d{4})-(\d{2})\s*$') { return [int]$Matches[1] }
+    return -1
+}
 # Keep only the branch(es) this machine is responsible for. Each Tally box only
 # has ITS OWN company loaded; pulling the other branch here returns ~empty and
 # just wastes a request (and, if it returned data, could clash with the box that
@@ -200,6 +217,28 @@ foreach ($u in $urls) {
 if ($servedBy.Count -eq 0) { throw ("No Tally answered on {0}. Is Tally open at 'Gateway of Tally', and is its port one of these? (F1 > Settings > Connectivity)" -f ($urls -join ', ')) }
 
 
+# ---- which company is live for each branch? ---------------------------------
+# Of the companies the ports are serving, the ones whose name fits the branch, and of
+# those the LATEST year. After the yearly split both "... 2025-26" and "... 2026-27"
+# may be open; entries go into the later one, so that is the one to sync.
+foreach ($b in $syncBranches) {
+    if ($b.Pin) {
+        $b.Company = "$($b.Pin)".Trim()
+        Say ("  {0}: company pinned by CDC_COMPANY_{1} to '{2}'" -f $b.Branch, $b.Branch.ToUpper(), $b.Company)
+        continue
+    }
+    $bestName = ""; $bestFy = -1
+    foreach ($nm in @($servedBy.Keys)) {
+        if ($nm -notmatch ('(?i)' + $b.Pattern)) { continue }
+        $nmFy = Get-NameFy $nm
+        if ($nmFy -gt $bestFy) { $bestFy = $nmFy; $bestName = $nm }
+    }
+    if ($bestName) {
+        $b.Company = $bestName
+        Say ("  {0}: live company is '{1}' (the latest year open for this branch)" -f $b.Branch, $bestName)
+    }
+}
+
 # Branches due a weekly sweep. Filled by the loop below, emptied after it.
 $due = @()
 foreach ($b in $syncBranches) {
@@ -224,11 +263,20 @@ foreach ($b in $syncBranches) {
     }
     $TallyUrl = $servedBy[$b.Company]
     Say ("  pulling from {0}" -f $TallyUrl)
+    # Where this company's scan starts: what was asked for, else 1 April of the year in
+    # its name, else 1 April of the current financial year.
+    $scanStart = $SyncFromDate
+    if (-not $scanStart) {
+        $coFy = Get-NameFy $b.Company
+        if ($coFy -lt 0) { $coFy = $fyNow }
+        $scanStart = "{0}0401" -f $coFy
+    }
+    if ($Incremental) { Say ("  scanning for changes from {0}" -f $scanStart) }
     $incOk = $false
     try {
         if ($Incremental) {
             & powershell -ExecutionPolicy Bypass -File $extract `
-                -Incremental -FromDate $SyncFromDate -ToDate $ToDate -Branch $b.Branch -Company $b.Company `
+                -Incremental -FromDate $scanStart -ToDate $ToDate -Branch $b.Branch -Company $b.Company `
                 -TallyUrl $TallyUrl -OutDir $outDir `
                 -IngestUrl $ingestUrl -IngestToken $ingestToken 2>&1 | ForEach-Object { Say $_ }
             $incOk = ($LASTEXITCODE -eq 0)
@@ -267,7 +315,7 @@ foreach ($b in $syncBranches) {
                 $age = [int]((Get-Date).Date - $lastDt.Date).TotalDays
             }
             if ($Sweep -or $age -ge $SweepDays) {
-                $due += ,@{ Branch = $b.Branch; Company = $b.Company; Url = $TallyUrl; Stamp = $stamp
+                $due += ,@{ Branch = $b.Branch; Company = $b.Company; Url = $TallyUrl; Stamp = $stamp; Start = $scanStart
                             Why = $(if ($Sweep) { "asked for with -Sweep" } elseif ($last) { "$age days since $last" } else { "never swept" }) }
             }
         }
@@ -288,12 +336,12 @@ foreach ($b in $syncBranches) {
 # behind. It ADDS and OVERWRITES only -- a voucher Tally has since DELETED is removed by
 # the incremental's own reconcile, which ran first, for every branch.
 foreach ($d in $due) {
-    Say ("--- weekly sweep: {0}, re-reading {1}..{2} in full ({3}) ---" -f $d.Branch, $SyncFromDate, $ToDate, $d.Why)
+    Say ("--- weekly sweep: {0}, re-reading {1}..{2} in full ({3}) ---" -f $d.Branch, $d.Start, $ToDate, $d.Why)
     Say  "  This is the ONLY thing that catches a voucher edited before the sync started watching."
     Say  "  It reads every day of the window one at a time, so expect hours, not minutes."
     try {
         & powershell -ExecutionPolicy Bypass -File $extract `
-            -FromDate $SyncFromDate -ToDate $ToDate -Branch $d.Branch -Company $d.Company `
+            -FromDate $d.Start -ToDate $ToDate -Branch $d.Branch -Company $d.Company `
             -TallyUrl $d.Url -OutDir $outDir `
             -IngestUrl $ingestUrl -IngestToken $ingestToken 2>&1 | ForEach-Object { Say $_ }
         # The date is recorded ONLY when the pull actually reached Mongo. A sweep that

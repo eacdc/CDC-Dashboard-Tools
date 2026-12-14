@@ -147,7 +147,8 @@ Three paths, and only three:
    removed. Guarded — if Tally's list matches under half of ≥50 stored vouchers in the
    window, the reconcile refuses rather than wiping a window it clearly cannot see.
 3. `POST /admin/reset` — explicit, and the only path that reaches outside
-   `scanFrom..scanTo` (which starts at `-SyncFromDate`, default `20250401`).
+   `scanFrom..scanTo` (which starts at `-SyncFromDate`, by default 1 April of the year in
+   the live company's name).
 
 So back-filled years (2015-16 onward, all Kolkata) cannot be touched by the daily sync.
 `test_sync_guards_fake.js` covers each path, including a day genuinely emptied in Tally
@@ -698,6 +699,31 @@ stores the live opening under the older year's date, which makes every `opening 
 since openingAsOn` reader (loans, funds, party balance) count a year twice. Assign the list
 and `foreach` it, as the safety block and `-ListCompanies` always did. **Operationally: old
 years should not be left open in the Tally the daily sync reads.**
+
+**THE COMPANY IS SPLIT EVERY YEAR, and nothing in the pipeline may name the year.**
+`... 2025-26` ran from April 2025 until it was split in December 2026 into itself (to 31
+March 2026) and `... 2026-27`. Three things hung on the old name and each fails silently:
+
+- `run_daily.ps1` no longer holds a company name. Per branch it takes, of the companies
+  the ports are serving whose name fits the branch (`Pattern`), the one ending in the
+  LATEST year; `CDC_COMPANY_KOL` / `CDC_COMPANY_AHM` pin an exact name if the pattern
+  ever cannot tell. `-SyncFromDate` defaults to 1 April of the year in that name.
+- **ALTERID is a per-company counter and the mark is per branch.** `sync_state` now
+  carries the `company` the mark came from (`/sync` stores it, `/api/sync-state` returns
+  it; a mark older than this is attributed to the company of the newest `balances`
+  snapshot). When the extractor is pointed at a different company it starts from 0 --
+  otherwise every change numbered below the old company's mark is invisible for ever.
+  It refuses to go BACKWARDS (an earlier year than the mark's), which would re-read a
+  closed year for hours and flip the mark back and forth.
+- **A split may give vouchers new GUIDs, and the key is `branch:guid`.** Starting from 0
+  flags every date, and a flagged date is deleted and re-inserted, so the new company's
+  copy replaces the old one for one. A plain full pull (upsert) of the new company run
+  FIRST would instead add a second copy of the year; the incremental must go first, and
+  `run_daily` always runs it first. For the same reason **never re-pull the closed
+  year's VOUCHERS from its post-split company without a scoped `-Reset`** -- its
+  balances (`-BalancesOnly`) are keyed by period and are always safe.
+
+`npm run test:sync` holds the mark's company and the re-read under new ids.
 
 **Still not collected** (deliberately out of scope, listed so nobody assumes otherwise):
 gross Dr/Cr where one voucher hits a ledger on both sides (netted in the extractor), cost
