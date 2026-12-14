@@ -587,6 +587,53 @@ What a mismatch means, in the order worth checking:
 was read is still stored; the days are listed and sent to the server), and `6` when a
 `-BalancesOnly` run got no balances at all (the company is not open, or Tally is not idle).
 
+## After the yearly company split
+
+CDC splits its Tally company once a year: `... 2025-26` is cut at 31 March and new
+entries go into `... 2026-27`. The daily sync finds the new company by itself -- nothing
+in the scripts names a year -- but four things are done once, by hand, on the Tally box.
+
+**1. Pull the new files.** `git pull` in the repo folder, and check Render has deployed.
+
+**2. Open the right companies.** In each Tally the sync reads, the NEW year's company
+must be open. Confirm the exact names:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\TallyToJson.ps1 -ListCompanies -TallyUrl "http://127.0.0.1:9001"
+powershell -ExecutionPolicy Bypass -File .\TallyToJson.ps1 -ListCompanies -TallyUrl "http://127.0.0.1:9019"
+```
+
+The sync takes, per branch, the open company whose name ends in the latest year. Kolkata
+is any name starting `CDC` without `Ahmedabad` in it; Ahmedabad is any name with
+`Ahmedabad` in it. If a name does not fit, pin it: set `CDC_COMPANY_KOL` or
+`CDC_COMPANY_AHM` to the exact name.
+
+**3. Store the closed year's final balances** (minutes; the closed year's company must be
+open for this step, and can be closed again afterwards):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run_backfill.ps1 -Branch kol -FromFY 2025 -ToFY 2025 -BalancesOnly -Force -TallyUrl "http://127.0.0.1:9001"
+powershell -ExecutionPolicy Bypass -File .\run_backfill.ps1 -Branch ahm -FromFY 2025 -ToFY 2025 -BalancesOnly -Force -TallyUrl "http://127.0.0.1:9019" -CompanyPattern "CDC PRINTERS PVT LTD. (Ahmedabad) - {FY}"
+```
+
+(Change `2025` to the year just closed.) Do NOT pull the closed year's vouchers again:
+they are already stored, and a split can renumber them, so a second pull would add a
+second copy.
+
+**4. Run the sync once by hand and let it finish:**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run_daily.ps1 -Incremental
+```
+
+The log must say `live company is '... 2026-27'`, then `COMPANY CHANGED`, then list every
+day since 1 April. This one run re-reads the whole new year and takes hours; every day
+is replaced, so nothing is counted twice. After it, the scheduled task carries on as
+before with no change.
+
+If the log says `This branch is already synced from ... a LATER year`, last year's
+company is open and this year's is not: open the new one.
+
 ## Notes for this testing copy
 
 - **Branches:** `run_daily.ps1` loads both:

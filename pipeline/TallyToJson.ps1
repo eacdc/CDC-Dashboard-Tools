@@ -561,11 +561,36 @@ function Invoke-Incremental {
     if (-not $IngestUrl) { throw "Incremental needs -IngestUrl. Offline: use a full pull + loader.js --reset." }
     $base = $IngestUrl.TrimEnd('/')
     $lastAlter = 0
+    $markCo = ""
     try {
         $st = Invoke-WebRequest -Uri ("{0}/api/sync-state?branch={1}" -f $base, $Branch) -UseBasicParsing
-        $lastAlter = [int]((($st.Content) | ConvertFrom-Json).lastAlterId)
+        $stObj = ($st.Content) | ConvertFrom-Json
+        $lastAlter = [int]($stObj.lastAlterId)
+        if ($stObj.company) { $markCo = "$($stObj.company)".Trim() }
     } catch { Write-Warning ("  sync-state fetch failed, assuming 0: {0}" -f $_.Exception.Message) }
     Write-Host ("Incremental sync (branch {0}) - lastAlterId={1}" -f $Branch, $lastAlter)
+
+    # THE YEARLY SPLIT. ALTERID is a per-COMPANY counter, and the mark above was left by
+    # whichever company was synced last. Against a different company it means nothing:
+    # the new year's counter starts again, so every change numbered below the old mark
+    # would never be seen. So when the company has changed, start from 0. Every date in
+    # the window is then re-read and REPLACED on the server, which is also what keeps the
+    # year from doubling if the split gave its vouchers new ids.
+    if ($markCo -and $markCo -ne $Company.Trim()) {
+        $fyMark = -1; $fyMine = -1
+        if ($markCo  -match '(\d{4})-(\d{2})\s*$') { $fyMark = [int]$Matches[1] }
+        if ($Company -match '(\d{4})-(\d{2})\s*$') { $fyMine = [int]$Matches[1] }
+        # Never BACKWARDS. If the newer company is simply not open, falling back to last
+        # year's would re-read a closed year for hours and move the mark onto it, and the
+        # next run would do the same in the other direction.
+        if ($fyMark -ge 0 -and $fyMine -ge 0 -and $fyMine -lt $fyMark) {
+            throw ("This branch is already synced from '{0}', a LATER year than '{1}'. Open '{0}' in Tally and sync that; an old year is pulled with run_backfill.ps1, never with -Incremental." -f $markCo, $Company)
+        }
+        Write-Host ("  COMPANY CHANGED: last synced from '{0}', now reading '{1}'." -f $markCo, $Company)
+        Write-Host  "  Its change counter is its own, so the old mark is dropped and every day of the"
+        Write-Host ("  window {0}..{1} is re-read once. Expect this run to take much longer than usual." -f $FromDate, $ToDate)
+        $lastAlter = 0
+    }
 
     $meta = Get-VoucherMeta $FromDate $ToDate
     Write-Host ("  metadata scan: {0} vouchers" -f $meta.Count)
@@ -591,6 +616,7 @@ function Invoke-Incremental {
     }
     $payload = [ordered]@{
         branch       = $Branch
+        company      = $Company
         lastAlterId  = $maxAlter
         changedDates = $changedDates
         vouchers     = $vouchers.ToArray()

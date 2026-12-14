@@ -52,7 +52,7 @@ function LedgerCount([string]$company) {
 "@
     try { $rr = Post $b; return ([regex]::Matches($rr, '<LEDGER[ >]')).Count } catch { return -1 }
 }
-$expected = @('CDC PRINTERS 2025-26', 'CDC PRINTERS PVT LTD. (Ahmedabad) - 2025-26')
+$expected = @('CDC PRINTERS 2025-26', 'CDC PRINTERS PVT LTD. (Ahmedabad) - 2025-26', 'CDC PRINTERS 2026-27', 'CDC PRINTERS PVT LTD. (Ahmedabad) - 2026-27')
 $all = @($names + $expected | Select-Object -Unique)
 foreach ($n in $all) {
     $tag = if ($expected -contains $n) { '(expected) ' } else { '(from Tally) ' }

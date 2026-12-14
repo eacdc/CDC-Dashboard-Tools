@@ -97,6 +97,37 @@ const V = (guid, date, amt) => ({ guid, date, type: 'Purchase', no: guid, ledger
   const d2 = diffMeta(meta, 6);
   assert(d2.changedDates.length === 0 && d2.newMaxAlterId === 6, 'no changes when nothing exceeds high-water');
 
+  // ---- the yearly company split ---------------------------------------------
+  // ALTERID belongs to ONE company. The mark must say whose it is, so the extractor
+  // can tell a new company from the one it has been reading.
+  const legacy = await getSyncState('ahm');
+  assert(legacy.company === '', 'a mark written before companies were recorded names none, with no balances to read it from');
+  await fakeDb.collection('balances').updateOne({ _id: 'ahm|20250401' }, { $set: { branch: 'ahm', from: '20250401', company: 'CDC (Ahmedabad) - 2025-26' } }, { upsert: true });
+  await fakeDb.collection('balances').updateOne({ _id: 'ahm|20240401' }, { $set: { branch: 'ahm', from: '20240401', company: 'CDC (Ahmedabad) - 2024-25' } }, { upsert: true });
+  const viaBal = await getSyncState('ahm');
+  assert(viaBal.company === 'CDC (Ahmedabad) - 2025-26' && viaBal.companyFrom === 'balances',
+    'an unnamed mark is attributed to the company of the NEWEST balance snapshot, not an old year');
+  await syncIncremental({ branch: 'ahm', company: 'CDC (Ahmedabad) - 2026-27', changedDates: [], vouchers: [], lastAlterId: 4 });
+  const named = await getSyncState('ahm');
+  assert(named.company === 'CDC (Ahmedabad) - 2026-27' && named.companyFrom === 'sync_state' && named.lastAlterId === 4,
+    'a sync that names its company records it with the mark, and that name wins over the balances');
+  await syncIncremental({ branch: 'ahm', changedDates: [], vouchers: [], lastAlterId: 5 });
+  assert((await getSyncState('ahm')).company === 'CDC (Ahmedabad) - 2026-27', 'a sync from an older extractor that names no company does not erase the name');
+  assert((await getSyncState('kol')).company === '' && (await getSyncState('kol')).lastAlterId === 0, 'a branch never synced has no mark and no company');
+
+  // A split can renumber every voucher. Starting again from 0 flags every date, and a
+  // flagged date is REPLACED, so the same vouchers under new ids do not double.
+  const S1 = '20260610', S2 = '20260620';
+  const before = await fakeDb.collection('vouchers').countDocuments({ branch: 'ahm', date: { $in: [S1, S2] } });
+  const renum = [V('nA', S1, 100), V('nB', S1, 250), V('nE', S1, 500), V('nD', S2, 400)];
+  const rs = await syncIncremental({ branch: 'ahm', company: 'CDC (Ahmedabad) - 2026-27', changedDates: [S1, S2], vouchers: renum,
+    currentGuids: renum.map((v) => v.guid), scanFrom: S1, scanTo: S2, reconcile: true, lastAlterId: 4 });
+  const after = await fakeDb.collection('vouchers').find({ branch: 'ahm', date: { $in: [S1, S2] } }).toArray();
+  assert(before === 4 && after.length === 4 && after.every((d) => /^n/.test(d.guid)),
+    'the split year re-read from 0 under NEW ids replaces the old copies one for one -- nothing counted twice');
+  assert(!rs.reconcileRefused, 'and the reconcile does not refuse, because the days were replaced before it looked');
+  assert((await fakeDb.collection('vouchers').countDocuments({ branch: 'ahm', guid: 'gZ' })) === 1, 'the closed year, outside the new company, is left alone');
+
   console.log(fails ? `\n== ${fails} FAILURES ==` : '\n== incremental sync logic passed ==');
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

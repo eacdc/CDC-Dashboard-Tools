@@ -1,6 +1,25 @@
 
 # CDC Dashboard Tools — CHANGELOG
 
+## v2.93 (pipeline, server) — December 2026 — The daily sync follows the yearly company split by itself
+
+The Tally company was split: `... 2025-26` now ends on 31 March 2026 and new entries go
+into `... 2026-27`. The daily sync had the 2025-26 names written into it and would have
+gone on reading the closed year.
+
+- **The sync now picks the company itself.** For each branch it takes, of the companies
+  open in Tally, the one whose name ends in the latest year. Nothing has to be edited
+  after next year's split. (`CDC_COMPANY_KOL` / `CDC_COMPANY_AHM` can pin an exact name.)
+- **It scans from 1 April of that company's year** (1 April 2026 now), not a fixed date.
+- **The first run after a split re-reads the whole new year once.** Tally numbers changes
+  separately in each company, so the old position is meaningless in the new one. The
+  sync notices the company changed, says so in the log, and starts again. Every day is
+  replaced, not added to, so nothing is counted twice. That one run takes hours.
+- **It will not go backwards.** If only last year's company is open it stops with a
+  message instead of re-reading a closed year.
+
+2025-26 stays in the database exactly as it is.
+
 ## v2.92 (pipeline) — November 2026 — The extractor read the wrong company's "books begin" date when several were open
 
 With several companies open in one Tally, the extractor took the date the books begin from
