@@ -1,6 +1,14 @@
 
 # CDC Dashboard Tools — CHANGELOG
 
+## v2.94 (server) — December 2026 — Loans: the Ind AS adjustment account is no longer listed as a term loan
+
+Kolkata's term loans carried a row *Ind AS - Term Loan From Bank* at -₹5,81,628.61, marked
+"in debit". It is an accounting adjustment against the loans, not money owed to a bank, and
+it pulled the term-loan total about ₹5.8 L below what Tally shows for the loans themselves.
+It is now left out, and counted in the note of ledgers excluded on purpose. Kolkata term
+loans read ₹5.15 Cr and Ahmedabad ₹15.65 Cr, as in Tally.
+
 ## v2.93 (pipeline, server) — December 2026 — The daily sync follows the yearly company split by itself
 
 The Tally company was split: `... 2025-26` now ends on 31 March 2026 and new entries go

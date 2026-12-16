@@ -213,6 +213,22 @@ assert(LM.loanKind('Interest on PCRE Loan Payable', accrual) === null,
   'and the same for accrued interest on a PCRE loan');
 assert(LM.loanKind('Interest Receivable on PCRE Loan', ['Capital Account', 'Current Assets']) === null,
   'interest RECEIVABLE is not a borrowing either, it is the other way round entirely');
+// Straight from the live books: "Ind AS - Term Loan From Bank", -5,81,628.61 and "in
+// debit", listed among Kolkata's term loans. It is the accounting-standard restatement
+// of the loans (unamortised processing fee), not money any bank is owed.
+const indAs = ['Capital Account', 'Current Liabilities', 'Ind AS - Liabilities'];
+assert(LM.loanKind('Ind AS - Term Loan From Bank', indAs) === null,
+  'an Ind AS adjustment account is not a term loan, whatever its name says');
+assert(LM.nearMiss('Ind AS - Term Loan From Bank', indAs) === false,
+  'and it is not offered as a loan that might have been missed -- it is deliberately out');
+assert(LM.notBorrowingByName('Ind AS - Term Loan From Bank') === true,
+  'it is counted among the ledgers dropped on purpose, so the exclusion is visible');
+assert(LM.loanKind('Term Loan From Bank', ['Capital Account', 'Current Liabilities', 'Ind AS - Liabilities']) === null,
+  'the Ind AS GROUP alone is enough, when the ledger name does not say it');
+assert(LM.loanKind('Ind AS - Term Loan From Bank', ['Capital Account', 'Loans (Liability)', 'Secured Loans']) === 'term',
+  'but a ledger the GROUP files under Secured Loans stays a loan -- the name only blocks the name path');
+assert(LM.loanKind('Hind Asia Term Loan', ['Capital Account', 'Current Liabilities']) === 'term',
+  'and "Ind AS" is matched as words: a lender whose name merely contains those letters is still a loan');
 // The name exclusions must only ever block the NAME path -- a ledger the GROUP says is a
 // loan stays one, whatever words are in it.
 assert(LM.loanKind('L/C Payable to Muller Martini', ['Capital Account', 'Loans (Liability)', 'Secured Loans']) === 'term',
