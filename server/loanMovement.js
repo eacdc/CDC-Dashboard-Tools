@@ -73,6 +73,14 @@ const NOT_BORROWING = ['loans & advances', 'loans and advances', 'current assets
 // "L/C Payable to Muller Martini" under Secured Loans is untouched by the word "payable".
 const NOT_BORROWING_NAME = ['interest', 'subvention', 'receivable', 'provision',
   'charges', 'commission', 'penalty', 'insurance'];
+// AN Ind AS ADJUSTMENT IS NOT A LOAN. "Ind AS - Term Loan From Bank" under `Current
+// Liabilities > Ind AS - Liabilities` is the accounting-standard restatement of the term
+// loans -- the unamortised processing fee, carried as a DEBIT against them. No bank is
+// owed it and none was repaid it, but its name says "term loan" and it sat in the term
+// loan list at -5.82 L, "in debit", pulling the total below what the banks are owed.
+// Like the names above it blocks only the NAME path, read from the name and the group.
+const IND_AS = /\bind[\s.-]*as\b/;
+function isIndAs(hay) { return IND_AS.test(String(hay || '').toLowerCase()); }
 
 const KIND_LABELS = {
   od_cc: 'OD / CC (working capital)',
@@ -111,6 +119,7 @@ function loanKind(name, chain) {
   // not a borrowing, and this report must not turn one into the other.
   if (cs.indexOf('current liabilities') >= 0 || cs.indexOf('liabilit') >= 0) {
     for (const bad of NOT_BORROWING_NAME) if (nm.indexOf(bad) >= 0) return null;
+    if (isIndAs(nm) || isIndAs(cs)) return null;
     if (isExportCredit(nm)) return 'export';
     for (const n of NAME_KINDS) if (nm.indexOf(n.kw) >= 0) return n.kind;
   }
@@ -140,6 +149,7 @@ function nearMiss(name, chain) {
   // figures. A list that is thirty certainties and no questions is a list nobody reads,
   // and the one genuine stray would sit in the middle of it unnoticed.
   for (const bad of NOT_BORROWING_NAME) if (nm.indexOf(bad) >= 0) return false;
+  if (isIndAs(nm) || isIndAs(Array.isArray(chain) ? chain.join('>') : chain)) return false;
   // The export words count here too: a real PCFC account filed outside every loan group
   // is exactly the kind of thing that must be named rather than quietly dropped.
   return isExportCredit(nm) || NAME_KINDS.some((n) => nm.indexOf(n.kw) >= 0);
@@ -150,7 +160,7 @@ function nearMiss(name, chain) {
 function notBorrowingByName(name) {
   const nm = String(name || '').toLowerCase();
   for (const bad of NOT_BORROWING_NAME) if (nm.indexOf(bad) >= 0) return true;
-  return false;
+  return isIndAs(nm);
 }
 
 // ---------------------------------------------------------------------------

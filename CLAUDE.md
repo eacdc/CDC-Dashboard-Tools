@@ -344,7 +344,10 @@ one checkbox away. The split reconciles to the same closing as the gross
 Accrued interest is NOT a borrowing however its ledger reads -- `liability for expenses`
 and `provisions` are never-borrowing groups, and the name path also refuses `interest`,
 `subvention`, `receivable`, `provision`, `charges`, `commission`, `penalty`. Those block
-only the NAME path, so a facility the GROUP says is a loan is untouched.
+only the NAME path, so a facility the GROUP says is a loan is untouched. An **Ind AS**
+adjustment account (`Ind AS - Term Loan From Bank`, under `Ind AS - Liabilities`) is refused
+the same way, by name or group, matched as words (`isIndAs`): it is the unamortised fee
+carried as a debit against the loans, and it sat among the term loans at -5.82 L.
 
 `/diag/capex.html` (`GET /api/capex`) is what was spent on fixed assets: every posting
 that DEBITS a Fixed Asset or capital-work-in-progress ledger, dated, with the item, the
